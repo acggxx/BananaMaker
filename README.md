@@ -1,12 +1,26 @@
 # BananaMaker · 一键刷机
 
+**中文** | [English](README.en.md)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/acggxx/BananaMaker)](https://github.com/acggxx/BananaMaker/releases)
 
 > 下载：到 [Releases](https://github.com/acggxx/BananaMaker/releases) 获取最新版 `BananaMaker.exe`（Windows x64 单文件，右键以管理员身份运行）。
 
 BananaMaker 是基于 BananaClone 精简出来的 **一键刷机** 工具，只保留一个功能：把刷机包写入 TF 卡。
-界面只有一个页面：选择刷机包 → 选择目标卡 → 点击「一键刷机」。
+界面只有一个页面：选择刷机包 → 选择目标卡 → 点击「一键刷机」。界面支持 **中 / 英双语**：默认跟随浏览器语言，右上角 **English / 中文** 按钮可随时切换并记住选择（静态文案、确认框、进度日志与错误提示均跟随所选语言）。
+
+## v1.1.1 新增功能
+
+- **中英双语界面**：界面默认跟随浏览器语言，右上角 **English / 中文** 按钮可随时切换并记住选择。
+- **运行时消息同步翻译**：确认框、包信息、阶段、进度日志与错误提示通过 `X-Banana-Lang` 由服务端翻译，长时间刷机任务的日志也会跟随所选语言。
+- 新增英文文档 `README.en.md`，版本递进到 1.1.1。
+
+## v1.1.0 新增功能
+
+- 新增 `.img`、`.img.gz`、`.bnimg.gz` / `.gz` 格式支持（按解压后的魔数自动识别内部格式）。
+- `.img` 一键刷机：写系统区 + 回读校验引导区 + 重建 GPT 让 `banana-data` 占满目标卡并格式化为 exFAT。
+- 移除内置官方 MD5 白名单限制；仍显示刷机包 MD5，并在开始写入前二次复核。
 
 支持的刷机包格式：
 
@@ -45,8 +59,9 @@ BananaMaker 是基于 BananaClone 精简出来的 **一键刷机** 工具，只�
 
 > 分发方式：把 **刷机包 + 它的 MD5** 一起发给用户；用户在确认框里看到屏幕上的 MD5，与发布者（QQ群 1060476947）公布的 MD5 核对一致即可放心刷机。程序不再限制刷机包来源，但仍会校验镜像/包格式与完整性。
 
-## 当前发行信息（v1.1.0 构建）
+## 当前发行信息（v1.1.1 构建）
 
+- 中英双语界面（含确认框、进度日志与错误提示），右上角按钮可随时切换
 - 新增 `.img`、`.img.gz`、`.bnimg.gz` / `.gz` 格式支持（按解压后的魔数自动识别）
 - `.img` 一键刷机：写系统区 + 逐字节校验引导区 + 自动新建/调整 `banana-data` 分区占满目标卡并格式化为 exFAT
 - 已移除内置官方 MD5 白名单限制：任意有效刷机包都可以选择并刷入
@@ -56,7 +71,7 @@ BananaMaker 是基于 BananaClone 精简出来的 **一键刷机** 工具，只�
 ## 给用户的发行话术（示例）
 
 ```
-【BananaMaker 一键刷机 v1.1.0】
+【BananaMaker 一键刷机 v1.1.1】
 刷机包：banana-rgds-plus.img.gz（151.3 MB，解压后 592.0 MB）
 刷机包 MD5：xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 用法：解压 → 右键 BananaMaker.exe 以管理员身份运行 → 选刷机包（.bnimg / .img / .img.gz 都支持）→ 选 TF 卡 → 点「一键刷机」→
@@ -72,9 +87,11 @@ BananaMaker 是基于 BananaClone 精简出来的 **一键刷机** 工具，只�
 ```
 BananaMaker/
 ├─ bananamaker.py       主程序（后端 + 内嵌前端页面，单文件）
+├─ README.md / README.en.md  中 / 英文档
+├─ LICENSE              MIT 许可
 ├─ build.bat            PyInstaller 打包脚本（--onefile --windowed --uac-admin）
 ├─ assets/icon.ico      程序图标（tools/make_icon.py 生成）
-├─ tests/test_core.py   35 个单元测试：GPT 适配/重建、bnimg 镜像头、原始 img 检查、gzip 包识别/解压、归档读写、MD5 展示/复核、错误提示
+├─ tests/test_core.py   单元测试：GPT 适配/重建、bnimg 镜像头、原始 img 检查、gzip 包识别/解压、归档读写、MD5 展示/复核、双语翻译
 └─ tools/make_icon.py   生成图标
 ```
 
@@ -86,6 +103,7 @@ BananaMaker/
   - `GET /api/md5?path=`（计算原文件整文件 MD5，返回 `md5` / `size` / `elapsed`，不做白名单拦截）
   - `POST /api/start {path,dst,md5}`（重新计算 MD5 并与确认值比对 → 按格式/是否 gzip 启动刷机线程）
   - `POST /api/job/cancel`、`POST /api/browse`、`POST /api/exit`、`POST /api/elevate`
+  - 所有 JSON 接口接受 `X-Banana-Lang: en` 请求头返回英文消息（默认中文）
 - `POST /api/start` 无论界面如何操作都会重新计算 MD5 并比对确认框里显示的 MD5，与确认时不一致则中止。
 - `.img` 校验：GPT 必须含 `boot` 与至少一个 `banana-root*` 分区，64 扇区处有 `RKNS`、16384 扇区处有 `d00dfeed`（u-boot FIT）；数据区起始为现有 `banana-data` 或最大分区末尾 +1；镜像文件长度必须覆盖到数据区起始。
 - `.img` 目标卡检查：目标卡剩余空间需至少容纳系统区 + 1MB 数据区；读取设备真实容量（IOCTL_DISK_GET_LENGTH_INFO）并要求 ≥ 系统区载荷。

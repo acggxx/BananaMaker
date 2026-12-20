@@ -753,7 +753,84 @@ class TestMd5(unittest.TestCase):
         self.assertFalse(hasattr(bm, "OFFICIAL_PACKAGES"))
         self.assertFalse(hasattr(bm, "EXPECTED_MD5"))
         self.assertFalse(hasattr(bm, "official_name_for"))
-        self.assertEqual(bm.VERSION, "1.1.0")
+        self.assertEqual(bm.VERSION, "1.1.1")
+
+
+class TestI18n(unittest.TestCase):
+    def test_version_and_bilingual_ui(self):
+        self.assertEqual(bm.VERSION, "1.1.1")
+        html = bm.HTML_PAGE
+        self.assertIn('id="langBtn"', html)
+        self.assertIn("const EN_TEXT =", html)
+        self.assertIn("data-en=", html)
+        self.assertIn("X-Banana-Lang", html)
+        self.assertIn("v1.1.1", html)
+        self.assertNotIn("@@", html)
+        self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(bm.__file__), "README.en.md")))
+
+    def test_exact_messages_translate_to_english(self):
+        cases = {
+            "准备中": "Preparing",
+            "请先选择刷机包": "Select a package first",
+            "一键刷机 · 精简刷机包": "One-click flash · Compact package",
+            "刷机包 MD5：abc": "Package MD5: abc",
+            "目标卡上的所有分区和数据都将被永久清除！":
+                "All partitions and data on the target card will be permanently erased!",
+            "系统区镜像（.img）": "System image (.img)",
+        }
+        for zh, en in cases.items():
+            self.assertEqual(bm._en_msg(zh), en, zh)
+            self.assertEqual(bm._tr(zh, "zh"), zh)
+            self.assertEqual(bm._tr(zh, "en"), en)
+
+    def test_dynamic_messages_translate_with_values(self):
+        cases = {
+            "目标卡 2 处于只读状态，正在清除只读属性…": "Target card 2 is read-only",
+            "已清除目标卡 3 的分区表": "Cleaned the partition table of target card 3",
+            "数据分区已格式化为 exFAT（卷标 BANANA），占满剩余空间": "Data partition formatted as exFAT (label BANANA)",
+            "不是有效的 gzip 压缩包：bad.gz": "Not a valid gzip archive: bad.gz",
+            "镜像中未找到完整引导程序（idbloader：存在，u-boot FIT：缺失）":
+                "idbloader: present, u-boot FIT: missing",
+            "刷机包 MD5 与确认时不一致，文件可能已被替换或修改，已中止。\n确认时 MD5：aaa\n当前文件 MD5：bbb":
+                "Confirmed MD5: aaa",
+        }
+        for zh, needle in cases.items():
+            self.assertIn(needle, bm._en_msg(zh), zh)
+            self.assertNotRegex(bm._en_msg(zh), r"[\u4e00-\u9fff]", zh)
+
+    def test_job_snapshot_translates_title_phase_logs_and_error(self):
+        job = bm.Job("flash", "一键刷机 · 完整刷机包")
+        job.log("正在解压刷机包（gzip）50%")
+        job.log("引导区前 16.0 MB 已逐字节校验一致")
+        job.error = "刷机包文件不存在"
+        zh = job.snapshot("zh")
+        en = job.snapshot("en")
+        self.assertEqual(zh["title"], "一键刷机 · 完整刷机包")
+        self.assertEqual(zh["phase"], "准备中")
+        self.assertIn("One-click flash · Full package", en["title"])
+        self.assertEqual(en["phase"], "Preparing")
+        self.assertIn("Decompressing package (gzip) 50%", en["logs"][0])
+        self.assertIn("Boot area first 16.0 MB verified byte-for-byte", en["logs"][1])
+        self.assertEqual(en["error"], "Package file does not exist")
+
+    def test_localize_api_error_and_package_info(self):
+        res = bm._localize({"ok": False, "error": "需要管理员权限"}, "en")
+        self.assertEqual(res["error"], "Administrator rights required")
+        res = bm._localize({"ok": True, "info": {"mode_name": "系统区镜像（.img）"}}, "en")
+        self.assertEqual(res["info"]["mode_name"], "System image (.img)")
+        self.assertEqual(bm._localize({"error": "错误"}, "zh")["error"], "错误")
+
+    def test_no_chinese_in_translated_runtime_messages(self):
+        samples = [
+            "无法以写入方式打开磁盘 3：拒绝访问。请确认以管理员身份运行，并关闭 DiskGenius、资源管理器窗口等占用该卡的软件。",
+            "写入引导区失败（偏移 1.234 GB，已写入 1.00 / 2.00 GB）：拒绝访问\n可能原因：目标卡实际容量小于标称值（虚标/扩容卡）、卡已损坏，或读卡器/USB 松动。请更换目标卡或读卡器后重试。",
+            "不是有效的系统区镜像（文件只有 1.0 MB，至少需要 16.0 MB）",
+            "镜像文件不完整：系统区需要 592.0 MB，镜像只有 100.0 MB",
+            "gzip 刷机包：pkg.img.gz（151.3 MB），先解压到临时文件再刷写",
+            "错误：刷机包文件不存在",
+        ]
+        for msg in samples:
+            self.assertNotRegex(bm._en_msg(msg), r"[\u4e00-\u9fff]", msg)
 
 
 if __name__ == "__main__":

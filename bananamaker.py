@@ -20,6 +20,7 @@ Windows only.  Needs administrator rights for raw disk access.
 import base64
 import ctypes
 import gzip
+import re as _re
 import hashlib
 import json
 import os
@@ -41,7 +42,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 APP_NAME = "BananaMaker"
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 DEFAULT_PORT = 47621
 
 SECTOR = 512
@@ -56,6 +57,433 @@ DATA_PART_NAME = "banana-data"
 DATA_LABEL = "BANANA"
 
 CREATE_NO_WINDOW = 0x08000000
+
+# --------------------------------------------------------------------------
+# English localization (UI language selected via X-Banana-Lang header)
+# --------------------------------------------------------------------------
+_EN_EXACT = {
+    "准备中": "Preparing",
+    "准备中…": "Preparing…",
+    "完成": "Done",
+    "全部完成": "All done",
+    "已取消": "Cancelled",
+    "任务已取消": "Task cancelled",
+    "错误": "Error",
+    "失败": "Failed",
+    "新建": "new",
+    "重建": "rebuilt",
+    "无": "none",
+    "存在": "present",
+    "缺失": "missing",
+    "引导区": "Boot area",
+    "目标卡": "Target card",
+    "源设备": "Source device",
+    "目标设备": "Target device",
+    "精简刷机包": "Compact package",
+    "系统刷机包（旧格式）": "System package (legacy format)",
+    "完整刷机包": "Full package",
+    "系统区镜像（.img.gz）": "System image (.img.gz)",
+    "系统区镜像（.img）": "System image (.img)",
+    "系统区镜像": "System image",
+    "BananaOS 系统镜像": "BananaOS system image",
+    "清理目标卡分区表": "Cleaning target partition table",
+    "正在写入引导程序与系统区": "Writing bootloader and system area",
+    "正在写入系统与引导区": "Writing system and boot area",
+    "正在写入刷机包到目标卡": "Writing package to target card",
+    "正在写入镜像到目标卡": "Writing image to target card",
+    "校验引导程序": "Verifying bootloader",
+    "修正分区表（适配目标卡容量）": "Adjusting the partition table to fit the target card",
+    "重建分区表（新建/扩展 banana-data）": "Rebuilding the partition table (create/extend banana-data)",
+    "刷新分区表": "Refreshing the partition table",
+    "格式化数据分区（exFAT）": "Formatting the data partition (exFAT)",
+    "清理数据分区起始区": "Cleaning the data partition start area",
+    "清理数据区起始扇区": "Cleaning the data-area start sectors",
+    "扩展数据分区文件系统": "Extending the data partition filesystem",
+    "正在解压刷机包（gzip）": "Decompressing package (gzip)",
+    "解压完成": "Decompression complete",
+    "内部为 BananaMaker 刷机包": "Inner format: BananaMaker package",
+    "内部为系统区镜像 (.img)": "Inner format: raw system image (.img)",
+    "读取刷机包文件失败（文件被截断？）": "Failed to read the package file (truncated?)",
+    "请先选择刷机包文件": "Select a package file first",
+    "请先选择刷机包": "Select a package first",
+    "刷机包文件不存在": "Package file does not exist",
+    "刷机包文件不完整": "Incomplete package file",
+    "刷机包校验通过": "Package verification passed",
+    "校验刷机包完整性": "Verifying package integrity",
+    "需要管理员权限": "Administrator rights required",
+    "需要管理员权限，请点击右上角“以管理员身份重启”":
+        "Administrator rights required; click “Restart as Administrator” at the top right",
+    "已有刷机任务正在进行，请等待完成或先取消":
+        "A flash task is already running; wait for it to finish or cancel it first",
+    "不能选择系统盘作为目标卡": "A system disk cannot be used as the target card",
+    "不能选择系统盘作为源卡": "A system disk cannot be used as the source card",
+    "源卡和目标卡不能是同一张卡": "The source and target cards cannot be the same card",
+    "目标卡必须是 USB/SD 读卡器中的外置存储卡（不支持内置磁盘）":
+        "The target must be a removable card in a USB/SD reader (internal disks are not supported)",
+    "源卡必须是 USB/SD 读卡器中的外置存储卡（不支持内置磁盘）":
+        "The source must be a removable card in a USB/SD reader (internal disks are not supported)",
+    "未知刷机包模式": "Unknown package mode",
+    "未知克隆模式": "Unknown clone mode",
+    "没有正在运行的任务": "No running task",
+    "无法请求管理员权限": "Unable to request administrator rights",
+    "gzip 压缩包内容为空或已损坏": "The gzip archive is empty or corrupt",
+    "刷机包中的归档数据不完整": "The archive data in the package is incomplete",
+    "正在向数据分区恢复文件（跳过 roms 游戏，保留空目录）":
+        "Restoring files to the data partition (skipping roms games, keeping empty folders)",
+    "精简刷机包的数据归档已损坏（标识无效）": "The compact package archive is corrupt (invalid marker)",
+    "刷机包归档中的路径无效": "Invalid path in the package archive",
+    "刷机包归档中的文件名编码无效": "Invalid filename encoding in the package archive",
+    "刷机包归档条目类型无效": "Invalid entry type in the package archive",
+    "刷机包归档长度与刷机包头不一致": "Archive length does not match the package header",
+    "文件内容被截断": "File content was truncated",
+    "路径过长：": "Path too long: ",
+    "读取镜像文件失败": "Failed to read the image file",
+    "无法创建临时解压文件（请检查磁盘空间与写入权限）：":
+        "Cannot create a temporary decompression file (check disk space and write permission): ",
+    "一键刷机 · ": "One-click flash · ",
+    "刷机包 MD5：": "Package MD5: ",
+    "错误：": "Error: ",
+    "(空)": "(empty)",
+    "目标卡实际容量 ": "Target card actual capacity ",
+    "未知": "unknown",
+    "数据归档 ": "data archive ",
+    "该磁盘已联机": "The disk is already online",
+    "该磁盘已经联机": "The disk is already online",
+    "无法": "cannot",
+    "拒绝": "denied",
+    "警告：分区表已扩展到整卡，但文件系统扩展未确认成功，可在 Windows 磁盘管理中检查":
+        "Warning: the partition table was extended to the whole card, but filesystem extension was not confirmed; check Windows Disk Management",
+    "首次清理未成功，检查磁盘状态后重试…":
+        "First clean did not succeed; checking the disk state and retrying…",
+    "Set-Disk 联机失败：": "Set-Disk online failed: ",
+    "读取源卡分区表": "Reading the source card partition table",
+    "完整克隆要求目标卡容量 ≥ 源卡": "Full clone requires the target capacity ≥ the source",
+    "Power" + "Shell 执行失败: ": "PowerShell failed: ",
+    # front-end strings
+    "未检测到可用存储卡": "No removable card detected",
+    "未检测到可用存储卡，请插入 TF 卡后点击「刷新存储卡」": "No removable card detected; insert a TF card and click “Refresh cards”",
+    "分区": "Partition",
+    "无分区信息": "No partition info",
+    "写入目标": "Target",
+    "脱机（刷机前会自动联机）": "offline (will be brought online before flashing)",
+    "刷机任务正在进行，请等待完成。": "A flash task is in progress; please wait for it to finish.",
+    "正在计算刷机包 MD5，大文件可能需要几十秒，请稍候…": "Computing package MD5; large files may take tens of seconds…",
+    "选择刷机包和目标卡后，点击「一键刷机」。": "Choose a package and a target card, then click “One-click flash”.",
+    "<b>未检测到可用存储卡</b>，请插入 TF 卡后点击右上角「刷新存储卡」。":
+        "<b>No removable card detected</b>; insert a TF card and click “Refresh cards” at the top right.",
+    "选择刷机包后显示刷机包信息。": "Package information appears here after you choose a package.",
+    "无法读取刷机包": "Cannot read the package",
+    "类型": "Type",
+    "镜像大小": "Image size",
+    "压缩包大小": "Compressed size",
+    "数据区起始": "Data area start",
+    "修改时间": "Modified",
+    "制作时间": "Created",
+    "源卡型号": "Source model",
+    "源卡容量": "Source capacity",
+    "刷机包大小": "Package size",
+    "解压后大小": "Uncompressed size",
+    "分区：": "Partitions: ",
+    "刷机时写入镜像系统区，并新建 banana-data 分区（exFAT）占满目标卡剩余容量。":
+        "Flashing writes the image's system area, then creates a banana-data partition (exFAT) filling the remaining card capacity.",
+    "点击「一键刷机」将计算刷机包 MD5 并显示确认信息。":
+        "Click “One-click flash” to compute the package MD5 and show a confirmation.",
+    "读取刷机包信息失败": "Failed to read package information",
+    "获取存储卡列表失败：": "Failed to get the card list: ",
+    "● 管理员权限": "● Administrator",
+    "● 无管理员权限": "● No administrator rights",
+    "● 连接服务失败": "● Service unavailable",
+    "任务运行中，无法重启": "A task is running; cannot restart",
+    "提权失败": "Failed to request elevation",
+    "任务运行中，请先完成或取消任务": "A task is running; finish or cancel it first",
+    "确定退出 BananaMaker？": "Exit BananaMaker?",
+    "BananaMaker 已退出，可以关闭此页面。": "BananaMaker has exited; you can close this tab.",
+    "请选择目标卡": "Select a target card",
+    "刷机任务正在进行": "A flash task is in progress",
+    " 计算 MD5…": " Computing MD5…",
+    "一键刷机": "One-click flash",
+    "读取刷机包失败：": "Failed to read package: ",
+    "未知错误": "Unknown error",
+    "请求失败：": "Request failed: ",
+    "目标卡（将被覆盖）": "Target card (will be erased)",
+    "刷机包": "Package",
+    "上的所有分区和数据都将被永久清除，无法恢复！": "all partitions and data on it will be permanently erased and cannot be recovered!",
+    "无法开始刷机": "Cannot start flashing",
+    "正在刷机": "Flashing",
+    "刷机": "Flash",
+    "已处理 ": "Processed ",
+    "速度 ": "Speed ",
+    "剩余约 ": "ETA about ",
+    "数据量 ": "Data: ",
+    "用时 ": "Elapsed ",
+    " 秒": " s",
+    " 分 ": "m ",
+    " 小时 ": " h ",
+    "磁盘 ": "Disk ",
+    "刷机完成！引导区已逐字节校验，目标卡可以直接插回掌机使用。":
+        "Flash complete! The boot area was verified byte-for-byte; the card is ready to use in the handheld.",
+    " 刷机包 MD5：": " Package MD5: ",
+    "失败：": "Failed: ",
+    "任务已取消。目标卡可能处于未完成状态，请重新刷机。":
+        "Task cancelled. The card may be incomplete; please flash it again.",
+    "确定取消当前刷机？取消后目标卡可能处于未完成状态，需要重新刷机。":
+        "Cancel the current flash? The card may be left incomplete and need re-flashing.",
+    "关闭": "Close",
+    "取消任务": "Cancel task",
+    "取消": "Cancel",
+    "开始刷机": "Start flashing",
+    "浏览…": "Browse…",
+    "刷新存储卡": "Refresh cards",
+    "退出程序": "Exit",
+    "以管理员身份重启": "Restart as Administrator",
+    "当前没有管理员权限，无法写入存储卡。": "No administrator rights; cannot write to the card.",
+    "一键刷机 · 确认": "One-click flash · Confirm",
+    "请核对刷机包 MD5 与目标卡信息后开始刷机": "Check the package MD5 and target card details before flashing",
+    "刷机包 MD5（唯一标识，请与发布者 / QQ群 1060476947 公布的 MD5 核对）":
+        "Package MD5 (unique identifier; compare with the MD5 published by the distributor / QQ group 1060476947)",
+    "目标卡上的所有分区和数据都将被永久清除！": "All partitions and data on the target card will be permanently erased!",
+    "不是有效的刷机包（文件过小）": "Not a valid package (file too small)",
+    "；GPT 主表区将在随后重建": "; the primary GPT table is rebuilt afterwards",
+    "格式化空数据分区（exFAT）": "Formatting empty data partition (exFAT)",
+    "复制数据分区内容（跳过 roms 游戏，保留空目录）":
+        "Copying data partition contents (skipping roms games, keeping empty folders)",
+    "可能原因：源卡读取错误、坏道或读卡器松动/被拔出。请重新插好读卡器或更换源卡后重试。":
+        "Possible causes: source read error, bad sectors, or a loose/unplugged reader. Replug the reader or use another source card.",
+    "可能原因：目标卡实际容量小于标称值（虚标/扩容卡）、卡已损坏，或读卡器/USB 松动。":
+        "Possible causes: the target card's real capacity is smaller than advertised (fake card), the card is faulty, or the reader/USB connection is loose.",
+    "请更换目标卡或读卡器后重试。": "Try another card or reader.",
+    "输出路径是一个文件夹，请填写刷机包文件名": "The output path is a folder; enter a package filename",
+    "正在归档数据分区内容": "Archiving data partition contents",
+    "写入刷机包头与校验值": "Writing the package header and checksums",
+}
+
+_EN_RULES = [
+    (r"^Power" + r"Shell 执行失败: (.*)$", r"PowerShell failed: \1"),
+    (r"^找不到磁盘 (\S+)（可能已被拔出）$", r"Disk \1 not found (it may have been unplugged)"),
+    (r"^无法以写入方式打开磁盘 (\d+)：(.*?)。请确认以管理员身份运行，并关闭 DiskGenius、资源管理器窗口等占用该卡的软件。$",
+     lambda m: "Cannot open disk %s for writing: %s. Run as Administrator and close apps using the card (DiskGenius, Explorer windows, etc.)." % (m.group(1), m.group(2))),
+    (r"^无法打开磁盘 (\d+)：(.*)$", r"Cannot open disk \1: \2"),
+    (r"^读取失败：偏移 (\d+) 处提前到达磁盘末尾$", r"Read failed: reached end of disk at offset \1"),
+    (r"^写入失败：偏移 (\d+)（设备拒绝写入）$", r"Write failed at offset \1 (device refused the write)"),
+    (r"^未找到 GPT 分区表（该磁盘可能不是 GPT 格式）$", r"No GPT partition table found (this disk may not use GPT)"),
+    (r"^GPT 头损坏（header size=(\d+)）$", r"Corrupt GPT header (header size=\1)"),
+    (r"^不支持的 GPT 参数（entries=(\d+), size=(\d+)）$", r"Unsupported GPT parameters (entries=\1, size=\2)"),
+    (r"^GPT 分区表校验失败（CRC 不匹配，已尝试 LBA (.*)）$", r"GPT partition array CRC mismatch (tried LBA \1)"),
+    (r"^GPT 中未找到 (.*?) 分区$", r"Partition \1 not found in GPT"),
+    (r"^目标卡容量太小，无法容纳数据分区（至少需要 1MB 数据空间）$",
+     r"Target card is too small for the data partition (at least 1 MB free required)"),
+    (r"^目标卡容量太小，无法容纳系统区与数据分区（数据区至少需要 1 MB 空间）$",
+     r"Target card is too small for the system area and data partition (at least 1 MB free required)"),
+    (r"^GPT 分区表已满，无法新建 (.*?) 分区$", r"GPT is full; cannot create a \1 partition"),
+    (r"^(.*?) 分区：([\d.]+) MB → ([\d.]+) MB（占满目标卡剩余空间）$",
+     r"\1 partition: \2 MB → \3 MB (fills the remaining space)"),
+    (r"^(.*?) 分区：(新建|重建) ([\d.]+) MB（LBA (\d+)\.\.(\d+)，占满目标卡剩余容量）$",
+     lambda m: "%s partition: %s %s MB (LBA %s..%s, fills the remaining card capacity)" % (
+         m.group(1), _EN_EXACT.get(m.group(2), m.group(2)), m.group(3), m.group(4), m.group(5))),
+    (r"^目标卡 (\d+) 处于只读状态，正在清除只读属性…$", r"Target card \1 is read-only; clearing the read-only attribute…"),
+    (r"^目标卡 (\d+) 处于脱机状态，正在尝试联机…$", r"Target card \1 is offline; trying to bring it online…"),
+    (r"^目标卡 (\d+) 处于脱机状态且无法自动联机。\n请在「磁盘管理」中右键该磁盘选择「联机」，或拔下读卡器重新插好后再试；若该卡正被 DiskGenius 等工具占用，请先关闭。\n(.*)$",
+     r"Target card \1 is offline and could not be brought online automatically.\nRight-click the disk in Disk Management and choose Online, or replug the reader; close DiskGenius or other tools using the card first.\n\2"),
+    (r"^无法清理目标卡 (\d+) 的分区表（请关闭 DiskGenius / 资源管理器窗口，确认磁盘为「联机」状态后重试）：\n(.*)$",
+     r"Cannot clean the partition table of target card \1 (close DiskGenius / Explorer windows, ensure the disk is Online, then retry):\n\2"),
+    (r"^已清除目标卡 (\d+) 的分区表$", r"Cleaned the partition table of target card \1"),
+    (r"^(.*?)异常（(.*?)），重新打开磁盘后重试（第 (\d+)/3 次）…$",
+     lambda m: "Reopening the disk and retrying after %s error (%s) (attempt %s/3)…" % (
+         _en_frag(m.group(1)), m.group(2), m.group(3))),
+    (r"^已刷新磁盘 (\d+) 的分区表$", r"Refreshed the partition table of disk \1"),
+    (r"^格式化数据分区 (\d+)：(.*)$", r"Formatting data partition \1: \2"),
+    (r"^数据分区已格式化为 exFAT（卷标 (.*?)），占满剩余空间$",
+     r"Data partition formatted as exFAT (label \1), filling the remaining space"),
+    (r"^数据分区格式化失败（系统区已写入成功）：(.*)$", r"Data partition format failed (system area was written successfully): \1"),
+    (r"^扩展数据分区文件系统：(.*)$", r"Extending the data partition filesystem: \1"),
+    (r"^不是有效的 BananaMaker 刷机包（文件过小）$", r"Not a valid BananaMaker package (file too small)"),
+    (r"^不是 BananaMaker 刷机包文件（扩展名 .bnimg / .bnimg.gz）$", r"Not a BananaMaker package file (.bnimg / .bnimg.gz)"),
+    (r"^不支持的刷机包版本：(\d+)$", r"Unsupported package version: \1"),
+    (r"^精简刷机包头信息无效$", r"Invalid compact package header"),
+    (r"^刷机包头信息无效$", r"Invalid package header"),
+    (r"^刷机包文件不完整（应为 ([\d.]+) MB）$", r"Incomplete package file (expected \1 MB)"),
+    (r"^刷机包文件不存在：(.*)$", r"Package file does not exist: \1"),
+    (r"^镜像文件不完整（需要 ([\d.]+) MB，实际只有 ([\d.]+) MB）$", r"Incomplete image (needs \1 MB, file has \2 MB)"),
+    (r"^不是有效的系统区镜像（文件只有 ([\d.]+) MB，至少需要 ([\d.]+) MB）$",
+     r"Not a valid system image (file is \1 MB, at least \2 MB required)"),
+    (r"^这不是 BananaOS 系统区镜像（缺少 boot / banana-root 分区，现有分区：(.*)）$",
+     r"Not a BananaOS system image (missing boot / banana-root partitions; found: \1)"),
+    (r"^镜像中未找到完整引导程序（idbloader：(.*?)，u-boot FIT：(.*?)）$",
+     lambda m: "Incomplete bootloader in the image (idbloader: %s, u-boot FIT: %s)" % (
+         _EN_EXACT.get(m.group(1), m.group(1)), _EN_EXACT.get(m.group(2), m.group(2)))),
+    (r"^镜像文件不完整：系统区需要 ([\d.]+) MB，镜像只有 ([\d.]+) MB$",
+     r"Incomplete image: system area needs \1 MB, image has \2 MB"),
+    (r"^原始镜像文件不存在：(.*)$", r"Raw image file does not exist: \1"),
+    (r"^镜像文件不完整（需要 ([\d.]+) MB，文件只有 ([\d.]+) MB）$", r"Incomplete image (needs \1 MB, file has \2 MB)"),
+    (r"^不是有效的 gzip 压缩包：(.*)$", r"Not a valid gzip archive: \1"),
+    (r"^没有可用的盘符可分配给磁盘 (\d+) 的数据分区$", r"No free drive letter for the data partition of disk \1"),
+    (r"^为磁盘 (\d+) 的数据分区分配盘符 (.*):$", r"Assigning drive letter \2: to the data partition of disk \1"),
+    (r"^无法访问磁盘 (\d+) 的数据分区：(.*)$", r"Cannot access the data partition of disk \1: \2"),
+    (r"^数据分区：复制 (\d+) 个文件 / ([\d.]+) MB；跳过 roms 中 (\d+) 个文件（([\d.]+) GB），保留空的 roms 目录结构$",
+     r"Data partition: copying \1 files / \2 MB; skipping \3 files in roms (\4 GB), keeping empty roms folders"),
+    (r"^数据分区归档：(\d+) 个文件 / ([\d.]+) MB；跳过 roms 中 (\d+) 个文件（([\d.]+) GB），保留空的 roms 目录结构$",
+     r"Data partition archive: \1 files / \2 MB; skipping \3 files in roms (\4 GB), keeping empty roms folders"),
+    (r"^复制数据文件失败：(.*)（(.*)）$", r"Failed to copy data files: \1 (\2)"),
+    (r"^读取数据文件失败：(.*)（(.*)）$", r"Failed to read data files: \1 (\2)"),
+    (r"^刷机包归档包含非法路径：(.*)$", r"Package archive contains an illegal path: \1"),
+    (r"^数据分区恢复完成：(\d+) 个文件、(\d+) 个目录（roms 保持为空目录）$",
+     r"Data partition restored: \1 files, \2 directories (roms kept as empty folders)"),
+    (r"^刷机包归档中的路径无效$", r"Invalid path in the package archive"),
+    (r"^(.*?)校验失败：目标卡与源数据不一致（首个差异偏移 0x([0-9a-f]+)）$",
+     lambda m: "%s verification failed: target card differs from the source data (first difference at offset 0x%s)" % (
+         _en_frag(m.group(1)), m.group(2))),
+    (r"^(.*?)前 ([\d.]+) MB 已逐字节校验一致（含 idbloader 与 u-boot FIT(.*?)）$",
+     lambda m: "%s first %s MB verified byte-for-byte (includes idbloader and u-boot FIT%s)" % (
+         _en_frag(m.group(1)), m.group(2), _EN_EXACT.get(m.group(3), m.group(3)))),
+    (r"^(.*?)前 ([\d.]+) MB 已逐字节校验一致$",
+     lambda m: "%s first %s MB verified byte-for-byte" % (_en_frag(m.group(1)), m.group(2))),
+    (r"^写入(.*?) 失败（偏移 ([\d.]+) GB，已写入 ([\d.]+) / ([\d.]+) GB）：(.*)\n可能原因：目标卡实际容量小于标称值（虚标/扩容卡）、卡已损坏，或读卡器/USB 松动。请更换目标卡或读卡器后重试。$",
+     lambda m: "Write to %s failed (at %.3f GB, written %.2f / %.2f GB): %s\nPossible causes: the target card's real capacity is smaller than advertised (fake card), the card is faulty, or the reader/USB connection is loose. Try another card or reader." % (
+         _en_frag(m.group(1)), float(m.group(2)), float(m.group(3)), float(m.group(4)), m.group(5))),
+    (r"^写入(.*?)失败（偏移 ([\d.]+) GB，已写入 ([\d.]+) / ([\d.]+) GB）：(.*)\n可能原因：(.*)请更换目标卡或读卡器后重试。$",
+     lambda m: "Write to %s failed (at %s GB, written %s / %s GB): %s\nPossible causes: the target card's real capacity is smaller than advertised (fake card), the card is faulty, or the reader/USB connection is loose. Try another card or reader." % (
+         _en_frag(m.group(1)), m.group(2), m.group(3), m.group(4), _en_msg(m.group(5)))),
+    (r"^刷机包：%s，%s，源卡 %s，载荷 ([\d.]+) MB(.*)$", r"Package: \1, \2, source \3, payload \4 MB\5"),
+    (r"^刷机包系统区 SHA-256 校验失败，文件可能已损坏，已中止（未改动目标卡）$",
+     r"Package system SHA-256 check failed; the file may be corrupt. Aborted (target card untouched)"),
+    (r"^刷机包数据归档 SHA-256 校验失败，文件可能已损坏，已中止（未改动目标卡）$",
+     r"Package data archive SHA-256 check failed; the file may be corrupt. Aborted (target card untouched)"),
+    (r"^刷机包 SHA-256 校验失败，文件可能已损坏，已中止（未改动目标卡）$",
+     r"Package SHA-256 check failed; the file may be corrupt. Aborted (target card untouched)"),
+    (r"^刷机包中没有 (.*?) 分区，无法恢复为可启动系统$", r"Package has no \1 partition; cannot restore a bootable system"),
+    (r"^目标卡容量太小，放不下刷机包中的系统区$", r"Target card is too small for the system area in the package"),
+    (r"^完整刷机包恢复到目标卡要求容量 ≥ 源卡（目标 ([\d.]+) GB < 源 ([\d.]+) GB）$",
+     r"Restoring a full package requires target capacity ≥ source (target \1 GB < source \2 GB)"),
+    (r"^目标卡容量不足以容纳刷机包中的数据分区$", r"Target card is too small for the data partition in the package"),
+    (r"^目标卡实际容量 ([\d.]+) GB$", r"Target card actual capacity \1 GB"),
+    (r"^目标卡实际容量 ([\d.]+) GB 小于刷机包载荷 ([\d.]+) GB，无法完整写入，请更换容量足够的正品卡$",
+     r"Target card actual capacity \1 GB is smaller than the package payload \2 GB; use a larger genuine card"),
+    (r"^目标卡实际容量 ([\d.]+) GB 小于镜像系统区 ([\d.]+) GB，无法完整写入，请更换容量足够的正品卡$",
+     r"Target card actual capacity \1 GB is smaller than the image system area \2 GB; use a larger genuine card"),
+    (r"^镜像：(.*?)，(.*?)，系统区 ([\d.]+) MB（(\d+) 个分区：(.*?)）$", r"Image: \1, \2, system area \3 MB (\4 partitions: \5)"),
+    (r"^镜像恢复完成：系统区已写入并通过引导区逐字节校验，(.*?) 分区已新建/exFAT 格式化并占满目标卡剩余容量$",
+     r"Image restore complete: system area written and boot area verified byte-for-byte; \1 partition created/formatted as exFAT, filling the remaining card capacity"),
+    (r"^刷机包恢复完成：系统区已写入并通过引导校验，数据分区已占满目标卡剩余容量$",
+     r"Package restore complete: system area written and boot area verified; data partition fills the remaining card capacity"),
+    (r"^完整刷机包恢复完成，数据分区已占满目标卡剩余容量$",
+     r"Full package restore complete; the data partition fills the remaining card capacity"),
+    (r"^gzip 刷机包：(.*?)（([\d.]+) MB），先解压到临时文件再刷写$", r"gzip package: \1 (\2 MB); decompressing to a temporary file before flashing"),
+    (r"^gzip 解压完成：([\d.]+) MB，(.*)$", r"gzip decompression complete: \1 MB, \2"),
+    (r"^解压 gzip 刷机包失败：(.*)，文件可能已损坏$", r"Failed to decompress the gzip package: \1; the file may be corrupt"),
+    (r"^正在解压刷机包（gzip）(\d+)%$", r"Decompressing package (gzip) \1%"),
+    (r"^刷机包 MD5 与确认时不一致，文件可能已被替换或修改，已中止。\n确认时 MD5：(.*)\n当前文件 MD5：(.*)$",
+     r"Package MD5 differs from the confirmed value; the file may have been replaced or modified. Aborted.\nConfirmed MD5: \1\nCurrent MD5: \2"),
+    (r"^选择刷机包 \((.*)\)$", r"Select a package (\1)"),
+    (r"^一键刷机 · (.*)$", lambda m: "One-click flash · " + _en_msg(m.group(1))),
+    (r"^(.+?)前 ([\d.]+) MB 已逐字节校验一致（含 idbloader 与 u-boot FIT(.*?)）$",
+     lambda m: "%s first %s MB verified byte-for-byte (includes idbloader and u-boot FIT%s)" % (
+         _en_frag(m.group(1)), m.group(2), _EN_EXACT.get(m.group(3), m.group(3)))),
+]
+
+_EN_FRAG = (
+    # common Windows error fragments embedded in messages
+    ("写入引导区", "Boot area write"), ("拒绝访问", "Access denied"),
+    ("设备未就绪", "The device is not ready"),
+    ("参数错误", "Invalid parameter"), ("文件不存在", "File not found"),
+    # long UI fragments first (they contain HTML markup, so exact matching cannot apply)
+    ("刷机时写入镜像系统区，并新建 banana-data 分区（exFAT）占满目标卡剩余容量。",
+     "Flashing writes the image's system area, then creates a banana-data partition (exFAT) filling the remaining card capacity."),
+    ("未检测到可用存储卡，请插入 TF 卡后点击「刷新存储卡」",
+     "No removable card detected; insert a TF card and click “Refresh cards”"),
+    ("）；点击「一键刷机」将计算刷机包 MD5 并显示确认信息。",
+     "); click “One-click flash” to compute the package MD5 and show a confirmation."),
+    ("）上的所有分区和数据都将被永久清除，无法恢复！",
+     ") all partitions and data on it will be permanently erased and cannot be recovered!"),
+    ("脱机（刷机前会自动联机）", "offline (brought online before flashing)"),
+    ("目标卡（将被覆盖）", "Target card (will be erased)"),
+    ("点击「一键刷机」将计算刷机包 MD5 并显示确认信息。",
+     "Click “One-click flash” to compute the package MD5 and show a confirmation."),
+    ("BananaMaker 已退出，可以关闭此页面。", "BananaMaker has exited; you can close this tab."),
+    ("读取刷机包信息失败", "Failed to read package information"),
+    ("将把刷机包写入", "Writing the package to"),
+    ("未检测到可用存储卡", "No removable card detected"),
+    ("压缩包大小", "Compressed size"),
+    ("解压后大小", "Uncompressed size"),
+    ("刷机包大小", "Package size"),
+    ("源卡型号", "Source model"),
+    ("镜像大小", "Image size"),
+    ("数据区起始", "Data area start"),
+    ("修改时间", "Modified"),
+    ("制作时间", "Created"),
+    ("写入目标", "Target"),
+    ("无分区信息", "No partition info"),
+    ("已处理 ", "Processed "),
+    ("剩余约 ", "ETA about "),
+    ("数据量 ", "Data: "),
+    ("速度 ", "Speed "),
+    ("用时 ", "Elapsed "),
+    (" 计算 MD5…", " Computing MD5…"),
+    (" 分", " m"),
+    ("磁盘 ", "Disk "),
+    ("分区：", "Partitions: "),
+    ("类型", "Type"),
+    ("「", "“"), ("」", "”"),
+    ("刷机包 MD5", "Package MD5"), ("刷机包", "package"), ("原始镜像", "raw image"),
+    ("系统区镜像", "system image"), ("镜像", "image"), ("目标卡", "target card"),
+    ("源卡", "source card"), ("分区表", "partition table"), ("数据分区", "data partition"),
+    ("系统区", "system area"), ("引导程序", "bootloader"), ("引导区", "boot area"),
+    ("归档", "archive"), ("文件", "file"), ("磁盘", "disk"), ("容量", "capacity"),
+    ("校验", "verify"), ("读取", "read"), ("写入", "write"), ("失败", "failed"),
+    ("错误", "error"), ("完成", "complete"), ("无法", "cannot"), ("不足", "insufficient"),
+    ("正在", ""), ("已", ""), ("请", ""), ("，", ", "), ("。", ". "),
+    ("（", "("), ("）", ")"), ("：", ": "), ("、", ", "),
+)
+
+
+def _en_frag(s):
+    s = (s or "").strip()
+    out = _EN_EXACT.get(s, s)
+    if out == s:
+        for zh, en in _EN_FRAG:
+            out = out.replace(zh, en)
+    return out
+
+
+def _en_msg(s):
+    if not isinstance(s, str) or not s:
+        return s
+    if s in _EN_EXACT:
+        return _EN_EXACT[s]
+    for pat, repl in _EN_RULES:
+        m = _re.match(pat, s, _re.S)
+        if m:
+            out = repl(m) if callable(repl) else m.expand(repl)
+            # captured groups may contain Windows error text such as 拒绝访问
+            if _re.search(r"[\u4e00-\u9fff]", out):
+                for zh, en in _EN_FRAG:
+                    out = out.replace(zh, en)
+            return out
+    out = s
+    for zh, en in _EN_FRAG:
+        out = out.replace(zh, en)
+    return out
+
+
+def _tr(s, lang):
+    return _en_msg(s) if lang == "en" else s
+
+
+def _tr_log(line, lang):
+    if lang != "en" or not isinstance(line, str):
+        return line
+    m = _re.match(r"^(\[\d\d:\d\d:\d\d\] )(.*)$", line, _re.S)
+    return m.group(1) + _en_msg(m.group(2)) if m else _en_msg(line)
+
+
+def _localize(res, lang):
+    if lang != "en" or not isinstance(res, dict):
+        return res
+    if isinstance(res.get("error"), str):
+        res["error"] = _en_msg(res["error"])
+    info = res.get("info")
+    if isinstance(info, dict) and isinstance(info.get("mode_name"), str):
+        info["mode_name"] = _en_msg(info["mode_name"])
+    return res
 
 
 # --------------------------------------------------------------------------
@@ -1525,20 +1953,20 @@ class Job:
             if eta is not None:
                 self.eta = float(eta)
 
-    def snapshot(self) -> dict:
+    def snapshot(self, lang: str = "zh") -> dict:
         with self.lock:
             return {
                 "kind": self.kind,
-                "title": self.title,
+                "title": _tr(self.title, lang),
                 "state": self.state,
-                "phase": self.phase,
+                "phase": _tr(self.phase, lang),
                 "percent": round(self.percent, 2),
                 "done": self.done,
                 "total": self.total,
                 "speed": round(self.speed, 1),
                 "eta": None if self.eta is None else round(self.eta, 1),
-                "logs": list(self.logs),
-                "error": self.error,
+                "logs": [_tr_log(line, lang) for line in self.logs],
+                "error": _tr(self.error, lang),
                 "result": self.result,
                 "meta": self.meta,
                 "elapsed": round((self.finished or time.time()) - self.started, 1),
@@ -2338,7 +2766,7 @@ def api_md5(path):
         return {"ok": False, "error": str(e)}
 
 
-def api_start(data: dict):
+def api_start(data: dict, lang: str = "zh"):
     """One-click flash: any valid package may be flashed.  The MD5 is recomputed
     and must match the value shown at confirmation (guards against the file being
     swapped after confirmation)."""
@@ -2384,7 +2812,7 @@ def api_start(data: dict):
             JOB = job
             t = threading.Thread(target=_run_job, args=(job, fn), daemon=True)
             t.start()
-            return {"ok": True, "job": job.snapshot(), "md5": actual_md5}
+            return {"ok": True, "job": job.snapshot(lang), "md5": actual_md5}
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
@@ -2410,6 +2838,9 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _lang(self):
+        return "en" if (self.headers.get("X-Banana-Lang") or "").strip().lower() == "en" else "zh"
+
     def _read_json(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n <= 0:
@@ -2422,34 +2853,36 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = urlparse(self.path)
+        lang = self._lang()
         if p.path in ("/", "/index.html"):
             self._send(200, HTML_PAGE, "text/html; charset=utf-8")
         elif p.path == "/api/ping":
             self._send(200, {"ok": True, "app": APP_NAME, "version": VERSION})
         elif p.path == "/api/disks":
-            self._send(200, api_disks())
+            self._send(200, _localize(api_disks(), lang))
         elif p.path == "/api/job":
-            snap = JOB.snapshot() if JOB is not None else None
+            snap = JOB.snapshot(lang) if JOB is not None else None
             self._send(200, {"ok": True, "job": snap, "admin": is_admin()})
         elif p.path == "/api/image_info":
             qs = parse_qs(p.query)
-            self._send(200, api_image_info((qs.get("path") or [""])[0]))
+            self._send(200, _localize(api_image_info((qs.get("path") or [""])[0]), lang))
         elif p.path == "/api/md5":
             qs = parse_qs(p.query)
-            self._send(200, api_md5((qs.get("path") or [""])[0]))
+            self._send(200, _localize(api_md5((qs.get("path") or [""])[0]), lang))
         else:
             self._send(404, {"ok": False, "error": "not found"})
 
     def do_POST(self):
         p = urlparse(self.path)
+        lang = self._lang()
         data = self._read_json()
         if p.path == "/api/start":
-            self._send(200, api_start(data))
+            self._send(200, _localize(api_start(data, lang), lang))
         elif p.path == "/api/job/cancel":
             if JOB is not None and JOB.state == "running":
                 JOB.cancel_event.set()
                 return self._send(200, {"ok": True})
-            self._send(200, {"ok": False, "error": "没有正在运行的任务"})
+            self._send(200, _localize({"ok": False, "error": "没有正在运行的任务"}, lang))
         elif p.path == "/api/browse":
             mode = data.get("mode") or "open"
             path = choose_file(mode, (data.get("initial") or "").strip())
@@ -2458,7 +2891,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True})
             threading.Timer(0.35, lambda: os._exit(0)).start()
         elif p.path == "/api/elevate":
-            self._send(200, _elevate())
+            self._send(200, _localize(_elevate(), lang))
         else:
             self._send(404, {"ok": False, "error": "not found"})
 
@@ -2706,33 +3139,34 @@ footer{margin-top:26px;text-align:center;color:var(--faint);font-size:12.5px;lin
       </div>
     </div>
     <div class="head-right">
+      <button class="btn sm ghost" id="langBtn" title="切换界面语言 / Switch UI language">English</button>
       <span id="adminBadge" class="badge ok">检测权限中…</span>
-      <button class="btn sm" id="refreshBtn" title="重新扫描存储卡">刷新存储卡</button>
-      <button class="btn sm ghost" id="exitBtn">退出程序</button>
+      <button class="btn sm" id="refreshBtn" data-zh="刷新存储卡" data-en="Refresh cards" data-zh-title="重新扫描存储卡" data-en-title="Rescan removable cards">刷新存储卡</button>
+      <button class="btn sm ghost" id="exitBtn" data-zh="退出程序" data-en="Exit">退出程序</button>
     </div>
   </header>
 
   <div id="adminBanner" class="banner hidden">
-    <span>当前没有管理员权限，无法写入存储卡。</span>
-    <button class="btn sm danger" id="elevateBtn">以管理员身份重启</button>
+    <span data-zh="当前没有管理员权限，无法写入存储卡。" data-en="No administrator rights; cannot write to the card.">当前没有管理员权限，无法写入存储卡。</span>
+    <button class="btn sm danger" id="elevateBtn" data-zh="以管理员身份重启" data-en="Restart as Administrator">以管理员身份重启</button>
   </div>
 
   <div class="grid2">
     <div class="panel">
       <div class="panel-head">
-        <div class="panel-title"><span class="step-dot">1</span>选择刷机包</div>
+        <div class="panel-title"><span class="step-dot">1</span><span data-zh="选择刷机包" data-en="Select package">选择刷机包</span></div>
         <span class="hint">.bnimg / .img / .img.gz</span>
       </div>
       <div class="path-row">
-        <input type="text" id="pkgPath" placeholder="选择或填写刷机包路径（.bnimg、.img、.img.gz、.gz）" spellcheck="false">
-        <button class="btn" id="pkgBrowse">浏览…</button>
+        <input type="text" id="pkgPath" data-zh-ph="选择或填写刷机包路径（.bnimg、.img、.img.gz、.gz）" data-en-ph="Select or enter a package path (.bnimg, .img, .img.gz, .gz)" placeholder="选择或填写刷机包路径（.bnimg、.img、.img.gz、.gz）" spellcheck="false">
+        <button class="btn" id="pkgBrowse" data-zh="浏览…" data-en="Browse…">浏览…</button>
       </div>
-      <div class="img-info" id="pkgInfo">选择刷机包后显示刷机包信息。</div>
+      <div class="img-info" id="pkgInfo" data-zh="选择刷机包后显示刷机包信息。" data-en="Package information appears here after you choose a package.">选择刷机包后显示刷机包信息。</div>
     </div>
     <div class="panel target">
       <div class="panel-head">
-        <div class="panel-title"><span class="step-dot">2</span>目标卡（将被覆盖）</div>
-        <span class="hint">要刷入系统的 TF 卡</span>
+        <div class="panel-title"><span class="step-dot">2</span><span data-zh="目标卡（将被覆盖）" data-en="Target card (will be erased)">目标卡（将被覆盖）</span></div>
+        <span class="hint" data-zh="要刷入系统的 TF 卡" data-en="TF card to flash">要刷入系统的 TF 卡</span>
       </div>
       <select id="dstDisk" class="disk-select"></select>
       <div class="disk-info" id="dstInfo"></div>
@@ -2741,17 +3175,17 @@ footer{margin-top:26px;text-align:center;color:var(--faint);font-size:12.5px;lin
 
   <div class="warnbox">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><circle cx="12" cy="16.5" r=".6" fill="currentColor"/></svg>
-    <span>刷机会<b>完全覆盖目标卡</b>上的所有分区和数据，无法恢复。请先关闭 DiskGenius、资源管理器窗口等占用该卡的软件；刷机过程中请保持读卡器连接稳定。</span>
+    <span data-zh-html="刷机会&lt;b&gt;完全覆盖目标卡&lt;/b&gt;上的所有分区和数据，无法恢复。请先关闭 DiskGenius、资源管理器窗口等占用该卡的软件；刷机过程中请保持读卡器连接稳定。" data-en-html="Flashing &lt;b&gt;completely erases all partitions and data&lt;/b&gt; on the target card, with no recovery. Close DiskGenius, Explorer windows and other apps using the card first; keep the reader connected during flashing.">刷机会<b>完全覆盖目标卡</b>上的所有分区和数据，无法恢复。请先关闭 DiskGenius、资源管理器窗口等占用该卡的软件；刷机过程中请保持读卡器连接稳定。</span>
   </div>
 
   <div class="action-bar">
-    <div class="action-note" id="mainNote">选择刷机包和目标卡后，点击「一键刷机」。</div>
-    <button class="btn primary big" id="flashStart">一键刷机</button>
+    <div class="action-note" id="mainNote" data-zh="选择刷机包和目标卡后，点击「一键刷机」。" data-en="Choose a package and a target card, then click “One-click flash”.">选择刷机包和目标卡后，点击「一键刷机」。</div>
+    <button class="btn primary big" id="flashStart" data-zh="一键刷机" data-en="One-click flash">一键刷机</button>
   </div>
 
   <footer>
-    BananaMaker <span id="footVer">v1.1.0</span> · 仅支持 Windows · 需要管理员权限 · 支持 .bnimg、.img、.img.gz（gzip 压缩包）<br>
-    刷机前计算并显示刷机包 MD5（不限制刷机包来源，请与发布者提供的 MD5 核对）· 开始写入前复核确认时的 MD5 防止文件被替换 · 系统区写入后逐字节校验引导程序 · 数据分区自动占满目标卡剩余容量
+    BananaMaker <span id="footVer">v1.1.1</span> · <span data-zh="仅支持 Windows · 需要管理员权限 · 支持 .bnimg、.img、.img.gz（gzip 压缩包）" data-en="Windows only · Administrator rights required · supports .bnimg, .img, .img.gz (gzip)">仅支持 Windows · 需要管理员权限 · 支持 .bnimg、.img、.img.gz（gzip 压缩包）</span><br>
+    <span data-zh="刷机前计算并显示刷机包 MD5（不限制刷机包来源，请与发布者提供的 MD5 核对）· 开始写入前复核确认时的 MD5 防止文件被替换 · 系统区写入后逐字节校验引导程序 · 数据分区自动占满目标卡剩余容量" data-en="Package MD5 is computed and shown before flashing (any source is allowed; compare with the MD5 published by the distributor) · MD5 is rechecked before writing · boot area is verified byte-for-byte · data partition fills the remaining card capacity">刷机前计算并显示刷机包 MD5（不限制刷机包来源，请与发布者提供的 MD5 核对）· 开始写入前复核确认时的 MD5 防止文件被替换 · 系统区写入后逐字节校验引导程序 · 数据分区自动占满目标卡剩余容量</span>
   </footer>
 </div>
 
@@ -2761,23 +3195,23 @@ footer{margin-top:26px;text-align:center;color:var(--faint);font-size:12.5px;lin
     <div class="dialog-head">
       <div class="dialog-icon warn">⚡</div>
       <div>
-        <h2>一键刷机 · 确认</h2>
-        <p class="muted">请核对刷机包 MD5 与目标卡信息后开始刷机</p>
+        <h2 data-zh="一键刷机 · 确认" data-en="One-click flash · Confirm">一键刷机 · 确认</h2>
+        <p class="muted" data-zh="请核对刷机包 MD5 与目标卡信息后开始刷机" data-en="Check the package MD5 and target card details before flashing">请核对刷机包 MD5 与目标卡信息后开始刷机</p>
       </div>
     </div>
     <div class="dialog-body">
       <div class="md5-box">
-        <div class="md5-label">刷机包 MD5（唯一标识，请与发布者 / QQ群 1060476947 公布的 MD5 核对）</div>
+        <div class="md5-label" data-zh="刷机包 MD5（唯一标识，请与发布者 / QQ群 1060476947 公布的 MD5 核对）" data-en="Package MD5 (unique identifier; compare with the MD5 published by the distributor / QQ group 1060476947)">刷机包 MD5（唯一标识，请与发布者 / QQ群 1060476947 公布的 MD5 核对）</div>
         <div class="md5-val" id="authMd5">—</div>
         <div class="md5-file" id="authFile"></div>
       </div>
       <div class="summary" id="authSummary"></div>
-      <div class="big-warn" id="authWarn">目标卡上的所有分区和数据都将被永久清除！</div>
+      <div class="big-warn" id="authWarn" data-zh="目标卡上的所有分区和数据都将被永久清除！" data-en="All partitions and data on the target card will be permanently erased!">目标卡上的所有分区和数据都将被永久清除！</div>
       <div class="pwd-err hidden" id="authErr" style="margin-top:12px"></div>
     </div>
     <div class="dialog-foot">
-      <button class="btn ghost" id="authCancel">取消</button>
-      <button class="btn primary" id="authOk">开始刷机</button>
+      <button class="btn ghost" id="authCancel" data-zh="取消" data-en="Cancel">取消</button>
+      <button class="btn primary" id="authOk" data-zh="开始刷机" data-en="Start flashing">开始刷机</button>
     </div>
   </div>
 </div>
@@ -2788,8 +3222,8 @@ footer{margin-top:26px;text-align:center;color:var(--faint);font-size:12.5px;lin
     <div class="dialog-head">
       <div class="dialog-icon run" id="runIcon"><span class="spin">◐</span></div>
       <div style="min-width:0">
-        <h2 id="runTitle">正在刷机</h2>
-        <p class="muted" id="runPhase">准备中…</p>
+        <h2 id="runTitle" data-zh="正在刷机" data-en="Flashing">正在刷机</h2>
+        <p class="muted" id="runPhase" data-zh="准备中…" data-en="Preparing…">准备中…</p>
       </div>
       <div class="run-pct" id="runPct">0%</div>
     </div>
@@ -2803,8 +3237,8 @@ footer{margin-top:26px;text-align:center;color:var(--faint);font-size:12.5px;lin
     <div class="result-banner" id="runResult"></div>
     <pre class="log" id="runLog"></pre>
     <div class="dialog-foot">
-      <button class="btn ghost" id="runCancel">取消任务</button>
-      <button class="btn primary" id="runClose" disabled>关闭</button>
+      <button class="btn ghost" id="runCancel" data-zh="取消任务" data-en="Cancel task">取消任务</button>
+      <button class="btn primary" id="runClose" disabled data-zh="关闭" data-en="Close">关闭</button>
     </div>
   </div>
 </div>
@@ -2812,6 +3246,39 @@ footer{margin-top:26px;text-align:center;color:var(--faint);font-size:12.5px;lin
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const LANG_KEY = 'bananamaker.lang';
+let LANG = (function(){
+  try { const v = localStorage.getItem(LANG_KEY); if (v === 'zh' || v === 'en') return v; } catch(e){}
+  return /^zh/i.test(navigator.language || '') ? 'zh' : 'en';
+})();
+const EN_TEXT = {" 秒":" s"," 分 ":"m "," 小时 ":" h "," 分":" m","未检测到可用存储卡":"No removable card detected","磁盘 ":"Disk ","<div class=\"empty\">未检测到可用存储卡，请插入 TF 卡后点击「刷新存储卡」</div>":"<div class=\"empty\">No removable card detected; insert a TF card and click “Refresh cards”</div>","分区":"Partition","<div class=\"di-sub\">磁盘 ":"<div class=\"di-sub\">Disk "," · 脱机（刷机前会自动联机）":" · offline (brought online before flashing)","<span class=\"role dst\">写入目标</span></div>":"<span class=\"role dst\">Target</span></div>","<span class=\"hint\">无分区信息</span>":"<span class=\"hint\">No partition info</span>","刷机任务正在进行，请等待完成。":"A flash task is in progress; please wait for it to finish.","正在计算刷机包 MD5，大文件可能需要几十秒，请稍候…":"Computing package MD5; large files may take tens of seconds…","选择刷机包和目标卡后，点击「一键刷机」。":"Choose a package and a target card, then click “One-click flash”.","<b>未检测到可用存储卡</b>，请插入 TF 卡后点击右上角「刷新存储卡」。":"<b>No removable card detected</b>; insert a TF card and click “Refresh cards” at the top right.","将把刷机包写入 <b>磁盘 ":"Writing the package to <b>Disk ","）；点击「一键刷机」将计算刷机包 MD5 并显示确认信息。":"); click “One-click flash” to compute the package MD5 and show a confirmation.","选择刷机包后显示刷机包信息。":"Package information appears here after you choose a package.","无法读取刷机包":"Cannot read the package","<div><span>类型</span><b>":"<div><span>Type</span><b>","<div><span>镜像大小</span><b>":"<div><span>Image size</span><b>","<div><span>压缩包大小</span><b>":"<div><span>Compressed size</span><b>","<div><span>数据区起始</span><b>LBA ":"<div><span>Data area start</span><b>LBA ","<div><span>修改时间</span><b>":"<div><span>Modified</span><b>","<div class=\"hint\" style=\"margin-top:8px\">分区：":"<div class=\"hint\" style=\"margin-top:8px\">Partitions: ","<div class=\"hint\" style=\"margin-top:4px\">刷机时写入镜像系统区，并新建 banana-data 分区（exFAT）占满目标卡剩余容量。</div>":"<div class=\"hint\" style=\"margin-top:4px\">Flashing writes the image's system area, then creates a banana-data partition (exFAT) filling the remaining card capacity.</div>","<div><span>源卡型号</span><b>":"<div><span>Source model</span><b>","未知":"unknown","<div><span>源卡容量</span><b>":"<div><span>source cardcapacity</span><b>","<div><span>刷机包大小</span><b>":"<div><span>Package size</span><b>","<div><span>解压后大小</span><b>":"<div><span>Uncompressed size</span><b>","<div><span>制作时间</span><b>":"<div><span>Created</span><b>","</div><div class=\"hint\" style=\"margin-top:8px\">点击「一键刷机」将计算刷机包 MD5 并显示确认信息。</div>":"</div><div class=\"hint\" style=\"margin-top:8px\">Click “One-click flash” to compute the package MD5 and show a confirmation.</div>","<div class=\"err\">读取刷机包信息失败</div>":"<div class=\"err\">Failed to read package information</div>","获取存储卡列表失败：":"Failed to get the card list: ","● 管理员权限":"● Administrator","● 无管理员权限":"● No administrator rights","● 连接服务失败":"● Service unavailable","任务运行中，无法重启":"A task is running; cannot restart","提权失败":"Failed to request elevation","任务运行中，请先完成或取消任务":"A task is running; finish or cancel it first","确定退出 BananaMaker？":"Exit BananaMaker?","<div style=\"display:grid;place-items:center;height:100vh;font-family:sans-serif;color:#555\">BananaMaker 已退出，可以关闭此页面。</div>":"<div style=\"display:grid;place-items:center;height:100vh;font-family:sans-serif;color:#555\">BananaMaker has exited; you can close this tab.</div>","请先选择刷机包":"Select a package first","请选择目标卡":"Select a target card","刷机任务正在进行":"A flash task is in progress","<span class=\"spin\">◐</span> 计算 MD5…":"<span class=\"spin\">◐</span> Computing MD5…","读取刷机包失败：":"Failed to read package: ","未知错误":"Unknown error","请求失败：":"Request failed: ","一键刷机":"One-click flash","<div class=\"row\"><span>目标卡（将被覆盖）</span><b>磁盘 ":"<div class=\"row\"><span>Target card (will be erased)</span><b>Disk ","<div class=\"row\"><span>刷机包</span><b>":"<div class=\"row\"><span>package</span><b>","目标卡（磁盘 ":"target card(Disk ","）上的所有分区和数据都将被永久清除，无法恢复！":") all partitions and data on it will be permanently erased and cannot be recovered!","无法开始刷机":"Cannot start flashing","正在刷机":"Flashing","准备中…":"Preparing…","刷机":"Flash","已处理 <b>":"Processed <b>","速度 <b>":"Speed <b>","剩余约 <b>":"ETA about <b>","数据量 <b>":"Data: <b>","用时 <b>":"Elapsed <b>","刷机完成！引导区已逐字节校验，目标卡可以直接插回掌机使用。":"Flash complete! The boot area was verified byte-for-byte; the card is ready to use in the handheld."," 刷机包 MD5：":" Package MD5: ","失败：":"Failed: ","任务已取消。目标卡可能处于未完成状态，请重新刷机。":"Task cancelled. The card may be incomplete; please flash it again.","确定取消当前刷机？取消后目标卡可能处于未完成状态，需要重新刷机。":"Cancel the current flash? The card may be left incomplete and need re-flashing.","</b>（":"</b> ("};
+function T(zh, en){ return LANG === 'en' ? en : zh; }
+function TT(s){ return LANG === 'en' ? (EN_TEXT[s] || s) : s; }
+function fetchApi(url, opt){
+  opt = opt || {};
+  opt.headers = Object.assign({}, opt.headers || {}, {'X-Banana-Lang': LANG});
+  return fetch(url, opt);
+}
+function applyLang(redraw){
+  document.documentElement.lang = LANG === 'en' ? 'en' : 'zh-CN';
+  document.title = LANG === 'en' ? 'BananaMaker - One-click flasher' : 'BananaMaker - 一键刷机';
+  document.querySelectorAll('[data-zh]').forEach(el => { el.textContent = LANG === 'en' ? (el.dataset.en || el.dataset.zh) : el.dataset.zh; });
+  document.querySelectorAll('[data-zh-html]').forEach(el => { el.innerHTML = LANG === 'en' ? (el.dataset.enHtml || el.dataset.zhHtml) : el.dataset.zhHtml; });
+  document.querySelectorAll('[data-zh-ph]').forEach(el => { el.placeholder = LANG === 'en' ? (el.dataset.enPh || el.dataset.zhPh) : el.dataset.zhPh; });
+  document.querySelectorAll('[data-zh-title]').forEach(el => { el.title = LANG === 'en' ? (el.dataset.enTitle || el.dataset.zhTitle) : el.dataset.zhTitle; });
+  $('langBtn').textContent = LANG === 'en' ? '中文' : 'English';
+  if (redraw){
+    updateAll();
+    if ($('pkgPath').value.trim()) fetchPkgInfo();
+    if (!$('runModal').classList.contains('hidden')) pollJob();
+  }
+}
+$('langBtn').addEventListener('click', () => {
+  LANG = LANG === 'en' ? 'zh' : 'en';
+  try { localStorage.setItem(LANG_KEY, LANG); } catch(e){}
+  applyLang(true);
+});
 let DISKS = [];
 let ADMIN = false;
 let JOB = null;
@@ -2839,10 +3306,10 @@ function fmtSpeed(bps){
 function fmtEta(s){
   if (s == null || !isFinite(s)) return '--';
   s = Math.round(s);
-  if (s < 60) return s + ' 秒';
+  if (s < 60) return s + TT(' 秒');
   const m = Math.floor(s / 60), r = s % 60;
-  if (m < 60) return m + ' 分 ' + String(r).padStart(2, '0') + ' 秒';
-  return Math.floor(m / 60) + ' 小时 ' + (m % 60) + ' 分';
+  if (m < 60) return m + TT(' 分 ') + String(r).padStart(2, '0') + TT(' 秒');
+  return Math.floor(m / 60) + TT(' 小时 ') + (m % 60) + TT(' 分');
 }
 function selectableDisks(){ return DISKS.filter(d => d.selectable); }
 function diskByNo(n){ return DISKS.find(d => String(d.number) === String(n)); }
@@ -2851,30 +3318,30 @@ function fillSelect(el, list, value){
   el.innerHTML = '';
   if (!list.length){
     const o = document.createElement('option');
-    o.value = ''; o.textContent = '未检测到可用存储卡';
+    o.value = ''; o.textContent = TT('未检测到可用存储卡');
     el.appendChild(o); return;
   }
   list.forEach(d => {
     const o = document.createElement('option');
     o.value = d.number;
-    o.textContent = '磁盘 ' + d.number + ' · ' + d.model + ' · ' + fmtSize(d.size) + (d.bus ? ' · ' + d.bus : '');
+    o.textContent = TT('磁盘 ') + d.number + ' · ' + d.model + ' · ' + fmtSize(d.size) + (d.bus ? ' · ' + d.bus : '');
     if (String(d.number) === String(value)) o.selected = true;
     el.appendChild(o);
   });
 }
 
 function diskInfoHtml(d){
-  if (!d) return '<div class="empty">未检测到可用存储卡，请插入 TF 卡后点击「刷新存储卡」</div>';
+  if (!d) return TT('<div class="empty">未检测到可用存储卡，请插入 TF 卡后点击「刷新存储卡」</div>');
   const parts = (d.partitions || []).map(p => {
-    const label = p.label || p.fs || '分区';
+    const label = p.label || p.fs || TT('分区');
     return '<span class="part"><b>#' + p.number + '</b> ' + esc(label) +
       ' <em>' + fmtSize(p.size) + '</em>' + (p.letter ? ' <i>' + esc(p.letter) + ':</i>' : '') + '</span>';
   }).join('');
   return '<div class="di-top"><div><div class="di-model">' + esc(d.model) + '</div>' +
-    '<div class="di-sub">磁盘 ' + d.number + ' · ' + fmtSize(d.size) + (d.bus ? ' · ' + esc(d.bus) : '') +
-    (d.offline ? ' · 脱机（刷机前会自动联机）' : '') + '</div></div>' +
-    '<span class="role dst">写入目标</span></div>' +
-    '<div class="parts">' + (parts || '<span class="hint">无分区信息</span>') + '</div>';
+    TT('<div class="di-sub">磁盘 ') + d.number + ' · ' + fmtSize(d.size) + (d.bus ? ' · ' + esc(d.bus) : '') +
+    (d.offline ? TT(' · 脱机（刷机前会自动联机）') : '') + '</div></div>' +
+    TT('<span class="role dst">写入目标</span></div>') +
+    '<div class="parts">' + (parts || TT('<span class="hint">无分区信息</span>')) + '</div>';
 }
 
 function normalizeSel(){
@@ -2897,12 +3364,12 @@ function updateAll(){
   const path = $('pkgPath').value.trim();
   const running = !!(JOB && JOB.state === 'running');
   $('flashStart').disabled = BUSY || running || !(path && d);
-  if (running) { $('mainNote').textContent = '刷机任务正在进行，请等待完成。'; return; }
-  if (BUSY) { $('mainNote').innerHTML = '正在计算刷机包 MD5，大文件可能需要几十秒，请稍候…'; return; }
-  if (!path) $('mainNote').textContent = '选择刷机包和目标卡后，点击「一键刷机」。';
-  else if (!d) $('mainNote').innerHTML = '<b>未检测到可用存储卡</b>，请插入 TF 卡后点击右上角「刷新存储卡」。';
-  else $('mainNote').innerHTML = '将把刷机包写入 <b>磁盘 ' + d.number + '</b>（' + esc(d.model) + ' · ' + fmtSize(d.size) +
-    '）；点击「一键刷机」将计算刷机包 MD5 并显示确认信息。';
+  if (running) { $('mainNote').textContent = TT('刷机任务正在进行，请等待完成。'); return; }
+  if (BUSY) { $('mainNote').innerHTML = TT('正在计算刷机包 MD5，大文件可能需要几十秒，请稍候…'); return; }
+  if (!path) $('mainNote').textContent = TT('选择刷机包和目标卡后，点击「一键刷机」。');
+  else if (!d) $('mainNote').innerHTML = TT('<b>未检测到可用存储卡</b>，请插入 TF 卡后点击右上角「刷新存储卡」。');
+  else $('mainNote').innerHTML = TT('将把刷机包写入 <b>磁盘 ') + d.number + TT('</b>（') + esc(d.model) + ' · ' + fmtSize(d.size) +
+    TT('）；点击「一键刷机」将计算刷机包 MD5 并显示确认信息。');
 }
 
 /* ---------- package info ---------- */
@@ -2915,41 +3382,41 @@ async function fetchPkgInfo(){
   const path = $('pkgPath').value.trim();
   IMG_INFO = null; PKG_MD5 = '';
   if (!path){
-    $('pkgInfo').textContent = '选择刷机包后显示刷机包信息。';
+    $('pkgInfo').textContent = TT('选择刷机包后显示刷机包信息。');
     updateAll(); return;
   }
   try {
-    const r = await fetch('/api/image_info?path=' + encodeURIComponent(path));
+    const r = await fetchApi('/api/image_info?path=' + encodeURIComponent(path));
     const j = await r.json();
     if (!j.ok){
-      $('pkgInfo').innerHTML = '<div class="err">' + esc(j.error || '无法读取刷机包') + '</div>';
+      $('pkgInfo').innerHTML = '<div class="err">' + esc(j.error || TT('无法读取刷机包')) + '</div>';
     } else {
       IMG_INFO = j.info;
       const inf = j.info;
       if (inf.kind === 'raw'){
         const plist = (inf.partitions || []).map(p => esc(p.name) + ' ' + p.size_mb + ' MB').join(' · ');
         $('pkgInfo').innerHTML = '<div class="kv">' +
-          '<div><span>类型</span><b>' + esc(inf.mode_name) + '</b></div>' +
-          '<div><span>镜像大小</span><b>' + fmtSize(inf.inner_size_bytes) + '</b></div>' +
-          (inf.gzip ? '<div><span>压缩包大小</span><b>' + fmtSize(inf.size_bytes) + '</b></div>' : '') +
-          '<div><span>数据区起始</span><b>LBA ' + inf.data_first_lba + '</b></div>' +
-          '<div><span>修改时间</span><b>' + esc(inf.created_str) + '</b></div>' +
+          TT('<div><span>类型</span><b>') + esc(inf.mode_name) + '</b></div>' +
+          TT('<div><span>镜像大小</span><b>') + fmtSize(inf.inner_size_bytes) + '</b></div>' +
+          (inf.gzip ? TT('<div><span>压缩包大小</span><b>') + fmtSize(inf.size_bytes) + '</b></div>' : '') +
+          TT('<div><span>数据区起始</span><b>LBA ') + inf.data_first_lba + '</b></div>' +
+          TT('<div><span>修改时间</span><b>') + esc(inf.created_str) + '</b></div>' +
           '</div>' +
-          '<div class="hint" style="margin-top:8px">分区：' + (plist || '—') + '</div>' +
-          '<div class="hint" style="margin-top:4px">刷机时写入镜像系统区，并新建 banana-data 分区（exFAT）占满目标卡剩余容量。</div>';
+          TT('<div class="hint" style="margin-top:8px">分区：') + (plist || '—') + '</div>' +
+          TT('<div class="hint" style="margin-top:4px">刷机时写入镜像系统区，并新建 banana-data 分区（exFAT）占满目标卡剩余容量。</div>');
       } else {
         $('pkgInfo').innerHTML = '<div class="kv">' +
-          '<div><span>类型</span><b>' + esc(inf.mode_name) + '</b></div>' +
-          '<div><span>源卡型号</span><b>' + esc(inf.model || '未知') + '</b></div>' +
-          '<div><span>源卡容量</span><b>' + inf.source_gb + ' GB</b></div>' +
-          '<div><span>刷机包大小</span><b>' + fmtSize(inf.size_bytes) + '</b></div>' +
-          (inf.gzip ? '<div><span>解压后大小</span><b>' + fmtSize(inf.inner_size_bytes) + '</b></div>' : '') +
-          '<div><span>制作时间</span><b>' + esc(inf.created_str) + '</b></div>' +
-          '</div><div class="hint" style="margin-top:8px">点击「一键刷机」将计算刷机包 MD5 并显示确认信息。</div>';
+          TT('<div><span>类型</span><b>') + esc(inf.mode_name) + '</b></div>' +
+          TT('<div><span>源卡型号</span><b>') + esc(inf.model || TT('未知')) + '</b></div>' +
+          TT('<div><span>源卡容量</span><b>') + inf.source_gb + ' GB</b></div>' +
+          TT('<div><span>刷机包大小</span><b>') + fmtSize(inf.size_bytes) + '</b></div>' +
+          (inf.gzip ? TT('<div><span>解压后大小</span><b>') + fmtSize(inf.inner_size_bytes) + '</b></div>' : '') +
+          TT('<div><span>制作时间</span><b>') + esc(inf.created_str) + '</b></div>' +
+          TT('</div><div class="hint" style="margin-top:8px">点击「一键刷机」将计算刷机包 MD5 并显示确认信息。</div>');
       }
     }
   } catch(e){
-    $('pkgInfo').innerHTML = '<div class="err">读取刷机包信息失败</div>';
+    $('pkgInfo').innerHTML = TT('<div class="err">读取刷机包信息失败</div>');
   }
   updateAll();
 }
@@ -2957,19 +3424,19 @@ async function fetchPkgInfo(){
 /* ---------- load disks ---------- */
 async function loadDisks(){
   try {
-    const r = await fetch('/api/disks');
+    const r = await fetchApi('/api/disks');
     const j = await r.json();
-    if (!j.ok){ alert('获取存储卡列表失败：' + (j.error || '')); return; }
+    if (!j.ok){ alert(TT('获取存储卡列表失败：') + (j.error || '')); return; }
     DISKS = j.disks || [];
     ADMIN = !!j.admin;
     const badge = $('adminBadge');
-    if (ADMIN){ badge.className = 'badge ok'; badge.textContent = '● 管理员权限'; }
-    else { badge.className = 'badge bad'; badge.textContent = '● 无管理员权限'; }
+    if (ADMIN){ badge.className = 'badge ok'; badge.textContent = TT('● 管理员权限'); }
+    else { badge.className = 'badge bad'; badge.textContent = TT('● 无管理员权限'); }
     $('adminBanner').classList.toggle('hidden', ADMIN);
     renderAll();
   } catch(e){
     $('adminBadge').className = 'badge bad';
-    $('adminBadge').textContent = '● 连接服务失败';
+    $('adminBadge').textContent = TT('● 连接服务失败');
   }
 }
 
@@ -2977,20 +3444,20 @@ $('dstDisk').addEventListener('change', e => { SEL_DST = Number(e.target.value);
 $('pkgPath').addEventListener('input', () => { IMG_INFO = null; PKG_MD5 = ''; debouncePkgInfo(); });
 $('refreshBtn').addEventListener('click', () => loadDisks());
 $('elevateBtn').addEventListener('click', async () => {
-  if (JOB && JOB.state === 'running'){ alert('任务运行中，无法重启'); return; }
-  const r = await fetch('/api/elevate', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+  if (JOB && JOB.state === 'running'){ alert(TT('任务运行中，无法重启')); return; }
+  const r = await fetchApi('/api/elevate', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
   const j = await r.json();
-  if (!j.ok) alert(j.error || '提权失败');
+  if (!j.ok) alert(j.error || TT('提权失败'));
 });
 $('exitBtn').addEventListener('click', async () => {
-  if (JOB && JOB.state === 'running'){ alert('任务运行中，请先完成或取消任务'); return; }
-  if (!confirm('确定退出 BananaMaker？')) return;
-  try { await fetch('/api/exit', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch(e){}
-  document.body.innerHTML = '<div style="display:grid;place-items:center;height:100vh;font-family:sans-serif;color:#555">BananaMaker 已退出，可以关闭此页面。</div>';
+  if (JOB && JOB.state === 'running'){ alert(TT('任务运行中，请先完成或取消任务')); return; }
+  if (!confirm(TT('确定退出 BananaMaker？'))) return;
+  try { await fetchApi('/api/exit', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch(e){}
+  document.body.innerHTML = TT('<div style="display:grid;place-items:center;height:100vh;font-family:sans-serif;color:#555">BananaMaker 已退出，可以关闭此页面。</div>');
 });
 $('pkgBrowse').addEventListener('click', async () => {
   const init = $('pkgPath').value.trim();
-  const r = await fetch('/api/browse', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mode:'open', initial: init})});
+  const r = await fetchApi('/api/browse', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mode:'open', initial: init})});
   const j = await r.json();
   if (j.ok && j.path){ $('pkgPath').value = j.path; fetchPkgInfo(); }
 });
@@ -2999,23 +3466,23 @@ $('pkgBrowse').addEventListener('click', async () => {
 $('flashStart').addEventListener('click', async () => {
   const path = $('pkgPath').value.trim();
   const d = diskByNo(SEL_DST);
-  if (!path){ alert('请先选择刷机包'); return; }
-  if (!d){ alert('请选择目标卡'); return; }
-  if (JOB && JOB.state === 'running'){ alert('刷机任务正在进行'); return; }
+  if (!path){ alert(TT('请先选择刷机包')); return; }
+  if (!d){ alert(TT('请选择目标卡')); return; }
+  if (JOB && JOB.state === 'running'){ alert(TT('刷机任务正在进行')); return; }
   BUSY = true;
-  $('flashStart').innerHTML = '<span class="spin">◐</span> 计算 MD5…';
+  $('flashStart').innerHTML = TT('<span class="spin">◐</span> 计算 MD5…');
   updateAll();
   try {
-    const r = await fetch('/api/md5?path=' + encodeURIComponent(path));
+    const r = await fetchApi('/api/md5?path=' + encodeURIComponent(path));
     const j = await r.json();
-    if (!j.ok){ alert('读取刷机包失败：' + (j.error || '未知错误')); return; }
+    if (!j.ok){ alert(TT('读取刷机包失败：') + (j.error || TT('未知错误'))); return; }
     PKG_MD5 = String(j.md5 || '').toLowerCase();
     openAuthModal(path, d);
   } catch(e){
-    alert('请求失败：' + e);
+    alert(TT('请求失败：') + e);
   } finally {
     BUSY = false;
-    $('flashStart').textContent = '一键刷机';
+    $('flashStart').textContent = TT('一键刷机');
     updateAll();
   }
 });
@@ -3024,9 +3491,9 @@ function openAuthModal(path, d){
   $('authMd5').textContent = PKG_MD5 || '—';
   $('authFile').textContent = (IMG_INFO ? (IMG_INFO.mode_name + ' · ' + fmtSize(IMG_INFO.size_bytes) + ' · ') : '') + path;
   $('authSummary').innerHTML =
-    '<div class="row"><span>目标卡（将被覆盖）</span><b>磁盘 ' + d.number + ' · ' + esc(d.model) + ' · ' + fmtSize(d.size) + '</b></div>' +
-    '<div class="row"><span>刷机包</span><b>' + (IMG_INFO ? esc(IMG_INFO.mode_name) + ' · ' : '') + fmtSize(IMG_INFO ? IMG_INFO.size_bytes : 0) + '</b></div>';
-  $('authWarn').textContent = '目标卡（磁盘 ' + d.number + '）上的所有分区和数据都将被永久清除，无法恢复！';
+    TT('<div class="row"><span>目标卡（将被覆盖）</span><b>磁盘 ') + d.number + ' · ' + esc(d.model) + ' · ' + fmtSize(d.size) + '</b></div>' +
+    TT('<div class="row"><span>刷机包</span><b>') + (IMG_INFO ? esc(IMG_INFO.mode_name) + ' · ' : '') + fmtSize(IMG_INFO ? IMG_INFO.size_bytes : 0) + '</b></div>';
+  $('authWarn').textContent = TT('目标卡（磁盘 ') + d.number + TT('）上的所有分区和数据都将被永久清除，无法恢复！');
   $('authErr').classList.add('hidden');
   $('authErr').textContent = '';
   $('authOk').disabled = false;
@@ -3038,16 +3505,16 @@ async function submitAuth(){
   const errEl = $('authErr');
   const path = $('pkgPath').value.trim();
   const d = diskByNo(SEL_DST);
-  if (!d){ alert('请选择目标卡'); return; }
+  if (!d){ alert(TT('请选择目标卡')); return; }
   const btn = $('authOk');
   btn.disabled = true;
   errEl.classList.add('hidden');
   try {
-    const r = await fetch('/api/start', {method:'POST', headers:{'Content-Type':'application/json'},
+    const r = await fetchApi('/api/start', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({path: path, dst: d.number, md5: PKG_MD5})});
     const j = await r.json();
     if (!j.ok){
-      errEl.textContent = j.error || '无法开始刷机';
+      errEl.textContent = j.error || TT('无法开始刷机');
       errEl.classList.remove('hidden');
       btn.disabled = false;
       return;
@@ -3059,7 +3526,7 @@ async function submitAuth(){
     openRunModal();
     pollJob();
   } catch(e){
-    errEl.textContent = '请求失败：' + e;
+    errEl.textContent = TT('请求失败：') + e;
     errEl.classList.remove('hidden');
     btn.disabled = false;
   }
@@ -3080,33 +3547,33 @@ function openRunModal(){
   $('runPct').className = 'run-pct';
   $('runBarWrap').className = 'bar';
   $('runLog').innerHTML = '';
-  $('runTitle').textContent = (JOB && JOB.title) || '正在刷机';
-  $('runPhase').textContent = '准备中…';
+  $('runTitle').textContent = (JOB && JOB.title) || TT('正在刷机');
+  $('runPhase').textContent = TT('准备中…');
   $('runPct').textContent = '0%';
   $('runBar').style.width = '0%';
 }
 
 function renderJob(job){
   if (!job) return;
-  $('runTitle').textContent = job.title || '刷机';
+  $('runTitle').textContent = job.title || TT('刷机');
   $('runPhase').textContent = job.phase || '';
   $('runPct').textContent = Math.round(job.percent || 0) + '%';
   $('runBar').style.width = Math.max(0, Math.min(100, job.percent || 0)) + '%';
 
   let sizeTxt = '', speedTxt = '', etaTxt = '';
   if (job.total > 0 && job.state === 'running'){
-    sizeTxt = '已处理 <b>' + fmtSize(job.done) + '</b> / ' + fmtSize(job.total);
+    sizeTxt = TT('已处理 <b>') + fmtSize(job.done) + '</b> / ' + fmtSize(job.total);
     if (job.speed > 0){
-      speedTxt = '速度 <b>' + fmtSpeed(job.speed) + '</b>';
-      etaTxt = '剩余约 <b>' + fmtEta(job.eta) + '</b>';
+      speedTxt = TT('速度 <b>') + fmtSpeed(job.speed) + '</b>';
+      etaTxt = TT('剩余约 <b>') + fmtEta(job.eta) + '</b>';
     }
   } else if (job.total > 0){
-    sizeTxt = '数据量 <b>' + fmtSize(job.total) + '</b>';
+    sizeTxt = TT('数据量 <b>') + fmtSize(job.total) + '</b>';
   }
   $('runSize').innerHTML = sizeTxt;
   $('runSpeed').innerHTML = speedTxt;
   $('runEta').innerHTML = etaTxt;
-  $('runElapsed').innerHTML = '用时 <b>' + fmtEta(job.elapsed) + '</b>';
+  $('runElapsed').innerHTML = TT('用时 <b>') + fmtEta(job.elapsed) + '</b>';
 
   const logEl = $('runLog');
   const curLen = job.logs ? job.logs.length : 0;
@@ -3115,7 +3582,7 @@ function renderJob(job){
     LAST_LOG_LEN = curLen;
     logEl.innerHTML = (job.logs || []).map(l => {
       const safe = esc(l);
-      return /错误|Error|失败/.test(l) ? '<span class="errline">' + safe + '</span>' : safe;
+      return /错误|Error|失败|failed|Failed/i.test(l) ? '<span class="errline">' + safe + '</span>' : safe;
     }).join('\n');
     logEl.scrollTop = logEl.scrollHeight;
   }
@@ -3129,8 +3596,8 @@ function renderJob(job){
     $('runCancel').classList.add('hidden');
     const rb = $('runResult');
     rb.className = 'result-banner ok';
-    let msg = '刷机完成！引导区已逐字节校验，目标卡可以直接插回掌机使用。';
-    if (job.meta && job.meta.md5) msg += ' 刷机包 MD5：' + job.meta.md5;
+    let msg = TT('刷机完成！引导区已逐字节校验，目标卡可以直接插回掌机使用。');
+    if (job.meta && job.meta.md5) msg += TT(' 刷机包 MD5：') + job.meta.md5;
     rb.textContent = msg;
   } else if (job.state === 'error' || job.state === 'cancelled'){
     const isErr = job.state === 'error';
@@ -3142,7 +3609,7 @@ function renderJob(job){
     $('runCancel').classList.add('hidden');
     const rb = $('runResult');
     rb.className = 'result-banner err';
-    rb.textContent = isErr ? ('失败：' + (job.error || '未知错误')) : '任务已取消。目标卡可能处于未完成状态，请重新刷机。';
+    rb.textContent = isErr ? (TT('失败：') + (job.error || TT('未知错误'))) : TT('任务已取消。目标卡可能处于未完成状态，请重新刷机。');
   } else {
     $('runIcon').className = 'dialog-icon run';
     $('runIcon').innerHTML = '<span class="spin">◐</span>';
@@ -3157,7 +3624,7 @@ function renderJob(job){
 async function pollJob(){
   clearTimeout(POLL_TIMER);
   try {
-    const r = await fetch('/api/job');
+    const r = await fetchApi('/api/job');
     const j = await r.json();
     if (j.job){
       JOB = j.job;
@@ -3173,9 +3640,9 @@ async function pollJob(){
 
 $('runCancel').addEventListener('click', async () => {
   if (!JOB || JOB.state !== 'running') return;
-  if (!confirm('确定取消当前刷机？取消后目标卡可能处于未完成状态，需要重新刷机。')) return;
+  if (!confirm(TT('确定取消当前刷机？取消后目标卡可能处于未完成状态，需要重新刷机。'))) return;
   $('runCancel').disabled = true;
-  try { await fetch('/api/job/cancel', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch(e){}
+  try { await fetchApi('/api/job/cancel', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch(e){}
 });
 $('runClose').addEventListener('click', () => {
   $('runModal').classList.add('hidden');
@@ -3184,15 +3651,16 @@ $('runClose').addEventListener('click', () => {
 });
 
 /* init */
+applyLang(false);
 (async function(){
   try {
-    const r = await fetch('/api/ping'); const j = await r.json();
+    const r = await fetchApi('/api/ping'); const j = await r.json();
     $('verLabel').textContent = 'v' + j.version;
     const fv = $('footVer'); if (fv) fv.textContent = 'v' + j.version;
   } catch(e){}
   await loadDisks();
   try {
-    const r = await fetch('/api/job'); const j = await r.json();
+    const r = await fetchApi('/api/job'); const j = await r.json();
     if (j.job){ JOB = j.job; openRunModal(); renderJob(JOB); pollJob(); }
   } catch(e){}
 })();
